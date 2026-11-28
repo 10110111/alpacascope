@@ -230,7 +230,13 @@ func (state *LX200) lx200_command(t *alpaca.Telescope, cmdlen int, buf []byte) (
 				log.Errorf("Unable to get telescope right ascension (:GR#): %s", err.Error())
 				ra = 0.0
 			}
-			ret = DegreesToStr(ra, state.HighPrecision) + "#"
+			if state.HighPrecision {
+				seconds := int(math.Round(ra*3600)) % (24 * 3600)
+				ret = fmt.Sprintf("%02d:%02d:%02d#", seconds/3600, seconds/60%60, seconds%60)
+			} else {
+				tenths := int(math.Round(ra*600)) % (24 * 600)
+				ret = fmt.Sprintf("%02d:%02d.%d#", tenths/600, tenths/10%60, tenths%10)
+			}
 
 		case ":Gd":
 			// get target declination
