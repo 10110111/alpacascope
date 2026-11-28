@@ -374,44 +374,32 @@ func (state *LX200) lx200_command(t *alpaca.Telescope, cmdlen int, buf []byte) (
 			// returns nothing
 
 		case ":Sd":
-			// Set target Declination
-			var degrees, min, sec int
+			// Stellarium sends the degree separator as a single 0xDF byte.
+			normalized := strings.ReplaceAll(cmd, "\xdf", "*")
+			var degrees, minutes, seconds int
 			var sign byte
-			var dms DMS
-			switch strings.Count(cmd, ":") {
-			case 2:
-				// sDD:MM:SS
-				_, err = fmt.Sscanf(cmd, ":Sd%c%02d*%02d:%02d#", &sign, &degrees, &min, &sec)
-				if err != nil {
-					log.Errorf("Error parsing '%s': %s", cmd, err.Error())
-					ret = "0"
-				}
-				if sign == 0x45 { // look for '-'
-					degrees *= -1
-				}
-				dms = NewDMS(degrees, min, float64(sec))
-			case 1:
-				// sDD:MM
-				_, err = fmt.Sscanf(cmd, ":Sd%c%02d*%02d#", &sign, &degrees, &min)
-				if err != nil {
-					log.Errorf("Error parsing '%s': %s", cmd, err.Error())
-					ret = "0"
-				}
-				if sign == 0x45 { // look for '-'
-					degrees *= -1
-				}
-				dms = NewDMSShort(degrees, float64(min))
-			default:
-				log.Errorf("Unable to parse %s", cmd)
-				ret = "0"
+			var parseErr error
+			if strings.Count(normalized, ":") == 1 {
+				_, parseErr = fmt.Sscanf(normalized, ":Sd%c%02d*%02d#", &sign, &degrees, &minutes)
+			} else {
+				_, parseErr = fmt.Sscanf(normalized, ":Sd%c%02d*%02d:%02d#", &sign, &degrees, &minutes, &seconds)
 			}
-			if ret == "" {
-				err = t.PutTargetDeclination(dms.Float)
-				if err != nil {
-					ret = "0"
-				} else {
-					ret = "1"
-				}
+			ret = "0"
+			if parseErr != nil {
+				log.Errorf("Error parsing LX200 target declination %q: %s", cmd, parseErr)
+				break
+			}
+			declination := NewDMS(degrees, minutes, float64(seconds)).Float
+			if (sign != '+' && sign != '-') || degrees < 0 || declination > 90 ||
+				minutes < 0 || minutes >= 60 || seconds < 0 || seconds >= 60 {
+				log.Errorf("Invalid LX200 target declination %q", cmd)
+				break
+			}
+			if sign == '-' {
+				declination = -declination
+			}
+			if err = t.PutTargetDeclination(declination); err == nil {
+				ret = "1"
 			}
 
 		case ":Sg":
