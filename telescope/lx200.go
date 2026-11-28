@@ -1,7 +1,9 @@
 package telescope
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"strings"
@@ -44,44 +46,45 @@ func NewLX200(autoTrack, highPrecision, twentyfourhr bool, rates map[string]floa
 
 func (state *LX200) HandleConnection(conn net.Conn, t *alpaca.Telescope) {
 	buf := make([]byte, 1024)
+	pending := 0
 
 	defer conn.Close()
-	rlen, err := conn.Read(buf)
 	for {
-		if err != nil {
-			break
-		}
-		/*
-		 * LX200 has a single byte command <0x06> and variable length commands
-		 * which start with a ':' and end with a '#'.  Also, clients may send
-		 * multiple commands at once :-/
-		 */
-		for rlen > 0 {
-			reply, consumed := state.lx200_command(t, rlen, buf)
+		n, err := conn.Read(buf[pending:])
+		remaining := buf[:pending+n]
+		for len(remaining) > 0 {
+			reply, consumed := state.lx200_command(t, len(remaining), remaining)
+			if consumed == 0 {
+				break // Wait for the rest of the command.
+			}
 			if len(reply) > 0 {
-				_, err = conn.Write(reply)
-				if err != nil {
+				if _, err := conn.Write(reply); err != nil {
 					log.Errorf("writing reply to LX200 client: %s", err.Error())
+					return
 				}
-			} else {
-				// many LX200 commands don't generate a reply
-				log.Debugf("command '%s' returned a zero length reply", string(buf[0:consumed]))
 			}
-			rlen -= consumed
-			buf = buf[consumed:]
-			if rlen > 0 {
-				log.Debugf("processing remaining command(s) in buffer: '%s'", string(buf[0:rlen]))
-			}
+			remaining = remaining[consumed:]
 		}
-		rlen, err = conn.Read(buf)
-	}
-	// Will get this any time the client sends a Fin, so don't log that
-	if err.Error() != "EOF" {
-		log.Errorf("conn.Read() returned error: %s", err.Error())
+		if err != nil {
+			if err != io.EOF {
+				log.Errorf("conn.Read() returned error: %s", err.Error())
+			}
+			return
+		}
+		if len(remaining) == len(buf) {
+			log.Error("LX200 command exceeds the receive buffer")
+			return
+		}
+		pending = copy(buf, remaining)
 	}
 }
 
 func (state *LX200) lx200_command(t *alpaca.Telescope, cmdlen int, buf []byte) ([]byte, int) {
+	if cmdlen == 0 {
+		return nil, 0
+	}
+	buf = buf[:cmdlen]
+
 	var consumed int = 0
 	var ret_val []byte
 	ret := ""
@@ -110,26 +113,23 @@ func (state *LX200) lx200_command(t *alpaca.Telescope, cmdlen int, buf []byte) (
 		case alpaca.AlignmentPolar, alpaca.AlignmentGermanPolar:
 			ret = "P"
 		}
-	} else if cmdlen < 3 {
-		log.Errorf("Unexpected/Invalid command: %s", string(buf[0:cmdlen]))
-		consumed = cmdlen
+	} else if buf[0] != ':' {
+		// Ignore bytes outside a command, including Stellarium's leading '#'.
+		return nil, 1
 	} else {
-		/*
-		 * variable length string commands, all which start with a ':' and end with a '#'.
-		 * Some commands are toggle (fixed) while others include some kind of variable data so
-		 * we'll need to check variable length prefixes.
-		 *
-		 * To make matters more fun, SkySafari will send multiple commands at a time and so
-		 * we have to split them up and process one at a time
-		 */
-
-		commands := string(buf)
-		end_of_command := strings.Index(commands, "#")
-		consumed = end_of_command + 1
-		cmd := commands[0:consumed]
+		end := bytes.IndexByte(buf, '#')
+		if end < 0 {
+			return nil, 0
+		}
+		consumed = end + 1
+		cmd := string(buf[:consumed])
+		if len(cmd) < 3 {
+			log.Errorf("Unexpected/Invalid command: %s", cmd)
+			return nil, consumed
+		}
 		log.Debugf("Consumed %d of %d bytes in buffer", consumed, cmdlen)
 
-		// Variable len commands, but we can alway match on the first 3 bytes
+		// Match variable-length commands on their first three bytes.
 		switch cmd[0:3] {
 		/*
 		 * Unsupported commands
