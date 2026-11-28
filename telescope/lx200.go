@@ -580,13 +580,13 @@ func DegreesToStr(deg float64, highp bool) string {
 	sign := '+'
 	if deg < 0.0 {
 		sign = '-'
+		deg = -deg
 	}
 	dd := int(deg)
-	remain := deg - math.Floor(deg)
-	mm := int(remain * 60.0)
-	frac_minute := remain - float64(mm)/60.0
-	ss := int(frac_minute * 60.0 * 60.0)
+	minutes := (deg - float64(dd)) * 60.0
+	mm := int(minutes)
 	if highp {
+		ss := int((minutes - float64(mm)) * 60.0)
 		return fmt.Sprintf("%c%02d*%02d'%02d", sign, dd, mm, ss)
 	} else {
 		return fmt.Sprintf("%c%02d*%02d", sign, dd, mm)

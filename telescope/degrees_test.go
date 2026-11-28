@@ -6,6 +6,22 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestDegreesToStr(t *testing.T) {
+	tests := []struct {
+		degrees     float64
+		short, long string
+	}{
+		{-59.8125, "-59*48", "-59*48'45"},
+		{-0.3125, "-00*18", "-00*18'45"},
+		{59.8125, "+59*48", "+59*48'45"},
+		{0, "+00*00", "+00*00'00"},
+	}
+	for _, test := range tests {
+		assert.Equalf(t, test.short, DegreesToStr(test.degrees, false), "short format for %v degrees", test.degrees)
+		assert.Equalf(t, test.long, DegreesToStr(test.degrees, true), "long format for %v degrees", test.degrees)
+	}
+}
+
 func TestNewDMS(t *testing.T) {
 	tests := map[float64]DMS{
 		0.0:                 NewDMS(0, 0, 0.0),
